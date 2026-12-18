@@ -1,0 +1,14 @@
+[package]
+name = "background-mixer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+rfd = "0.15"
+rodio = { version = "0.20", default-features = false }
+rustfft = "6"
+
+[profile.release]
+opt-level = 3
+strip = true
