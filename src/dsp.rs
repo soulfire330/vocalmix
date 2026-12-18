@@ -12,14 +12,18 @@ pub fn rms(y: &[f64]) -> f64 {
     (y.iter().map(|v| v * v).sum::<f64>() / y.len() as f64).sqrt()
 }
 
-pub fn prepare(v: &[f64], n: &[f64], offset: f64, clean: bool) -> Result<Vec<f64>, String> {
+pub fn prepare(v: &[f64], n: &[f64], offset: f64, clean: bool) -> Result<(Vec<f64>, usize), String> {
     let start = (offset * SR as f64).round();
     if start < 0.0 || start as usize + SR / 10 > n.len() {
         return Err("Уменьши отступ от начала фона".into());
     }
     let start = start as usize;
-    let mut b = if n.len() < v.len() + start {
-        let a = &n[start..];
+    let source = &n[start..];
+    // длина микса = максимум из голоса и фона после отступа; голос ложится по центру фона
+    let (mut b, voice_pos) = if source.len() >= v.len() {
+        (source.to_vec(), (source.len() - v.len()) / 2)
+    } else if n.len() < v.len() + start {
+        let a = source;
         let w = (SR / 10).min(a.len() / 4);
         let mut lp = Vec::with_capacity(a.len());
         lp.extend_from_slice(&a[..a.len() - w]);
@@ -33,9 +37,9 @@ pub fn prepare(v: &[f64], n: &[f64], offset: f64, clean: bool) -> Result<Vec<f64
         for i in 0..need {
             b.push(tail[i % tail.len()]);
         }
-        b
+        (b, 0)
     } else {
-        n[start..start + v.len()].to_vec()
+        (source[..v.len()].to_vec(), 0)
     };
     if clean {
         let k = SR / 10;
@@ -91,7 +95,14 @@ pub fn prepare(v: &[f64], n: &[f64], offset: f64, clean: bool) -> Result<Vec<f64
     for x in &mut b {
         *x *= target;
     }
-    Ok(b)
+    Ok((b, voice_pos))
+}
+
+pub fn place(v: &[f64], len: usize, pos: usize) -> Vec<f64> {
+    let mut out = vec![0.0; len];
+    let end = (pos + v.len()).min(len);
+    out[pos..end].copy_from_slice(&v[..end - pos]);
+    out
 }
 
 fn active_rms(v: &[f64]) -> f64 {
@@ -183,11 +194,13 @@ fn fftconvolve(a: &[f64], b: &[f64]) -> Vec<f64> {
     fa.iter().map(|c| c.re / n as f64).collect()
 }
 
-pub fn mix(v: &[f64], b: &[f64], db: f64, rev: bool) -> Vec<f64> {
+pub fn mix(v: &[f64], b: &[f64], db: f64, wet: &[f64]) -> Vec<f64> {
     let gain = 10f64.powf(-db / 20.0);
-    let wet = if rev { room(v) } else { vec![0.0; v.len()] };
     let mut y: Vec<f64> = (0..v.len())
-        .map(|i| v[i] + b[i] * gain + wet[i])
+        .map(|i| {
+            let w = if i < wet.len() { wet[i] } else { 0.0 };
+            v[i] + b[i] * gain + w
+        })
         .collect();
     let peak = y.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     let scale = (peak / 0.97).max(1.0);
@@ -236,9 +249,9 @@ mod tests {
     fn prepare_slices_and_matches_voice_rms() {
         let v = voice(SR);
         let n = bg(SR * 3, 0.3);
-        let b = prepare(&v, &n, 1.0, false).unwrap();
-        assert_eq!(b.len(), v.len());
-        assert!((rms(&b) - active_rms(&v)).abs() < 1e-6);
+        let (b, pos) = prepare(&v, &n, 1.0, false).unwrap();
+        assert_eq!(b.len(), SR * 2);
+        assert_eq!(pos, SR / 2);
         let g = b[5000] / n[SR + 5000];
         assert!((b[30000] - n[SR + 30000] * g).abs() < 1e-9);
         assert!((rms(&b) - active_rms(&v)).abs() < 1e-6);
@@ -248,8 +261,9 @@ mod tests {
     fn prepare_loops_short_background() {
         let v = voice(SR * 2);
         let n = bg(SR, 0.3);
-        let b = prepare(&v, &n, 0.0, false).unwrap();
+        let (b, pos) = prepare(&v, &n, 0.0, false).unwrap();
         assert_eq!(b.len(), v.len());
+        assert_eq!(pos, 0);
         assert!(b.iter().all(|x| x.is_finite()));
     }
 
@@ -263,13 +277,26 @@ mod tests {
     }
 
     #[test]
+    fn long_background_keeps_voice_in_the_middle() {
+        let v = voice(SR);
+        let n = bg(SR * 3, 0.3);
+        let (b, pos) = prepare(&v, &n, 0.0, false).unwrap();
+        assert_eq!(b.len(), SR * 3);
+        assert_eq!(pos, SR);
+        let placed = place(&v, b.len(), pos);
+        assert_eq!(&placed[SR..SR * 2], &v[..]);
+        assert!(placed[..SR].iter().all(|&x| x == 0.0));
+        assert!(placed[SR * 2..].iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
     fn clean_attenuates_spike() {
         let mut n = bg(SR * 3, 0.1);
         for x in &mut n[5000..9410] {
             *x = 1.0;
         }
-        let b = prepare(&voice(SR), &n, 0.0, true).unwrap();
-        let b_plain = prepare(&voice(SR), &n, 0.0, false).unwrap();
+        let (b, _) = prepare(&voice(SR), &n, 0.0, true).unwrap();
+        let (b_plain, _) = prepare(&voice(SR), &n, 0.0, false).unwrap();
         let mid = 7205;
         assert!(b[mid].abs() < b_plain[mid].abs() * 0.3);
     }
@@ -284,13 +311,26 @@ mod tests {
     }
 
     #[test]
+    fn room_mix_keeps_voice_aligned_in_long_background() {
+        let v = voice(SR);
+        let n = bg(SR * 3, 0.3);
+        let (b, pos) = prepare(&v, &n, 0.0, false).unwrap();
+        let wet = place(&room(&v), b.len(), pos);
+        let y = mix(&place(&v, b.len(), pos), &b, 30.0, &wet);
+        let base = mix(&vec![0.0; b.len()], &b, 30.0, &[]);
+        assert_eq!(y.len(), SR * 3);
+        assert!(y[..SR - 2000].iter().zip(&base).all(|(a, c)| (a - c).abs() < 1e-6));
+        assert!(y[SR + 1000..SR * 2].iter().zip(&base).any(|(a, c)| (a - c).abs() > 1e-3));
+    }
+
+    #[test]
     fn mix_scales_on_overload() {
         let v = voice(SR);
         let b: Vec<f64> = v.iter().map(|x| x * 4.0).collect();
-        let y = mix(&v, &b, -30.0, false);
+        let y = mix(&v, &b, -30.0, &[]);
         let peak = y.iter().fold(0.0f64, |m, x| m.max(x.abs()));
         assert!(peak <= 0.97 + 1e-9);
-        let quiet = mix(&voice(1000), &vec![0.0; 1000], 30.0, false);
+        let quiet = mix(&voice(1000), &vec![0.0; 1000], 30.0, &[]);
         assert!((quiet[10].abs() - voice(1000)[10].abs()).abs() < 1e-12);
     }
 

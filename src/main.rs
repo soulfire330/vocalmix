@@ -293,25 +293,29 @@ impl App {
             let ev = (|| -> Result<Event, String> {
                 let voice = read(&v)?;
                 let background = read(&n)?;
-                let b = dsp::prepare(&voice, &background, off, clean)?;
+                let (b, pos) = dsp::prepare(&voice, &background, off, clean)?;
+                let len = b.len();
+                let wet = dsp::place(&dsp::room(&voice), len, pos);
+                let voice = dsp::place(&voice, len, pos);
+                let wet = |r: bool| if r { wet.as_slice() } else { &[][..] };
                 match mode {
                     "all" => {
                         let folder = unique_folder(dest.unwrap());
                         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
                         for (name, d, r) in MODES {
-                            let y = dsp::mix(&voice, &b, d as f64, r);
+                            let y = dsp::mix(&voice, &b, d as f64, wet(r));
                             save(&folder.join(format!("{name}.wav")), &y)?;
                         }
                         Ok(Event::Msg(format!("Готово • {}", folder.display())))
                     }
                     "save" => {
                         let dest = dest.unwrap();
-                        let y = dsp::mix(&voice, &b, db, rev);
+                        let y = dsp::mix(&voice, &b, db, wet(rev));
                         save(&dest, &y)?;
                         Ok(Event::Msg(format!("Сохранено • {}", dest.display())))
                     }
                     _ => {
-                        let y = dsp::mix(&voice, &b, db, rev);
+                        let y = dsp::mix(&voice, &b, db, wet(rev));
                         let msg = format!("Прослушивание • {:.2} с", y.len() as f64 / SR as f64);
                         Ok(Event::Play(msg, y))
                     }
