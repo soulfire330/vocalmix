@@ -1,5 +1,5 @@
 BACKGROUND MIXER • Для коротких голосовых записей
-Rust-версия (egui). Windows: распакуй архив и запусти background-mixer.exe.
+Rust-версия (GPUI Kit). Windows: распакуй архив и запусти background-mixer.exe.
 ffmpeg.exe должен лежать рядом с программой или быть в PATH.
 
 1. Выбери голос и фон. Подойдут MP3, OGG, WAV и другие форматы FFmpeg.
@@ -19,7 +19,13 @@ Light −40, Medium −30, Strong −20 дБ относительно RMS акт
 Выход моно 44,1 кГц, WAV 16 бит или MP3 192 кбит/с.
 Обработка локальная, файлы целиком загружаются в память.
 
-Сборка:
+Сборка (GPUI Kit):
+  Windows: нужен Rust toolchain x86_64-pc-windows-gnu, gcc из WinLibs (mingw-w64)
+  в PATH и fxc.exe из Windows SDK (например, пакет Microsoft.Windows.SDK.CPP из NuGet):
+    $env:PATH = "C:\path\to\mingw64\bin;$env:PATH"
+    $env:GPUI_FXC_PATH = "C:\path\to\fxc.exe"
+    cargo +stable-x86_64-pc-windows-gnu build --release
+  Результат: target\release\background-mixer.exe
   Linux:   cargo build --release        (нужны libasound2-dev libxkbcommon-dev libx11-dev)
-  Windows: cargo build --release --target x86_64-pc-windows-gnu  (нужен gcc-mingw-w64-x86-64)
   Тесты:   cargo test
+  Драйвер UI для проверок: cargo build --features driver

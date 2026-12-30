@@ -3,8 +3,11 @@ name = "background-mixer"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+driver = ["gpui-kit/driver"]
+
 [dependencies]
-eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+gpui-kit = "1.2.0"
 rfd = "0.15"
 rodio = { version = "0.20", default-features = false }
 rustfft = "6"
@@ -12,3 +15,13 @@ rustfft = "6"
 [profile.release]
 opt-level = 3
 strip = true
+
+[profile.dev.package]
+gpui = { opt-level = 3 }
+gpui_platform_windows = { opt-level = 3 }
+gpui_renderer_d3d11 = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+gpui-kit = { opt-level = 3 }
+gpui-kit-assets = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }

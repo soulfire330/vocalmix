@@ -172,7 +172,7 @@ pub fn room(v: &[f64]) -> Vec<f64> {
     wet
 }
 
-fn fftconvolve(a: &[f64], b: &[f64]) -> Vec<f64> {
+pub(crate) fn fftconvolve(a: &[f64], b: &[f64]) -> Vec<f64> {
     let n = (a.len() + b.len() - 1).next_power_of_two();
     let mut fa = vec![Complex::new(0.0, 0.0); n];
     let mut fb = vec![Complex::new(0.0, 0.0); n];
@@ -212,24 +212,43 @@ pub fn mix(v: &[f64], b: &[f64], db: f64, wet: &[f64]) -> Vec<f64> {
     y
 }
 
-pub fn wav_bytes(y: &[f64]) -> Vec<u8> {
-    let data: Vec<u8> = y
-        .iter()
-        .flat_map(|v| ((v * 32767.0).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes())
-        .collect();
-    let mut out = Vec::with_capacity(44 + data.len());
+fn wav_header(channels: u16, data_len: usize) -> Vec<u8> {
+    let block = channels as u32 * 2;
+    let mut out = Vec::with_capacity(44 + data_len);
     out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
+    out.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
     out.extend_from_slice(b"WAVEfmt ");
     out.extend_from_slice(&16u32.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
     out.extend_from_slice(&(SR as u32).to_le_bytes());
-    out.extend_from_slice(&((SR * 2) as u32).to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&((SR as u32) * block).to_le_bytes());
+    out.extend_from_slice(&(block as u16).to_le_bytes());
     out.extend_from_slice(&16u16.to_le_bytes());
     out.extend_from_slice(b"data");
-    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(data_len as u32).to_le_bytes());
+    out
+}
+
+fn pcm16(v: f64) -> [u8; 2] {
+    ((v * 32767.0).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes()
+}
+
+pub fn wav_bytes(y: &[f64]) -> Vec<u8> {
+    let data: Vec<u8> = y.iter().flat_map(|v| pcm16(*v)).collect();
+    let mut out = wav_header(1, data.len());
+    out.extend_from_slice(&data);
+    out
+}
+
+pub fn wav_bytes_stereo(l: &[f64], r: &[f64]) -> Vec<u8> {
+    let n = l.len().min(r.len());
+    let mut data = Vec::with_capacity(n * 4);
+    for i in 0..n {
+        data.extend_from_slice(&pcm16(l[i]));
+        data.extend_from_slice(&pcm16(r[i]));
+    }
+    let mut out = wav_header(2, data.len());
     out.extend_from_slice(&data);
     out
 }
